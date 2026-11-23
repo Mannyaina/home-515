@@ -15,6 +15,9 @@
 <style>
 /* keep content clear of the iPhone status bar / notch */
 html,body{overscroll-behavior:none}
+input[type=date],input[type=month],input[type=time]{-webkit-appearance:none;appearance:none;min-width:0;width:100%;max-width:100%;display:block;text-align:left;min-height:52px}
+input[type=date]::-webkit-date-and-time-value{text-align:left}
+.field{min-width:0}
 body.kb .nav{display:none}
 body{padding-top:env(safe-area-inset-top);padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
 .safe-top{position:fixed;top:0;left:0;right:0;height:env(safe-area-inset-top);background:var(--bg);z-index:15;pointer-events:none}
@@ -1114,7 +1117,7 @@ document.addEventListener('submit',async function(e){
 });
 document.addEventListener('click',async function(e){
   var el=e.target.closest('[data-act]');if(!el)return;
-  if(isField(document.activeElement)&&!el.closest('[data-bud]'))document.activeElement.blur();
+  var aeX=document.activeElement;if(isField(aeX)&&!el.closest('[data-bud]')&&el.getAttribute('data-act')!=='backdrop'&&!el.contains(aeX)&&!(e.target.closest&&e.target.closest('input,textarea,select,label')))aeX.blur();
   var a=el.getAttribute('data-act'),val=el.getAttribute('data-v'),id=el.getAttribute('data-id');
   if(a==='backdrop'){if(e.target===el){S.sheet=null;render()}return}
     if(a==='who'){S.me=S.me==='Manny'?'Dee':S.me==='Dee'?'Manny':'';if(S.me)LS.set('515-me',S.me);render();return}
