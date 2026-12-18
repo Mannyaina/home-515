@@ -487,7 +487,7 @@ function render(){
   if(!S.session||S.notMember){var hl=loginView();document.getElementById('app').innerHTML=hl;Object.keys(keep).forEach(function(id){var el=document.getElementById(id);if(el)el.value=keep[id]});return}
   var h=topbar()+'<main class="wrap">'+status()+(S.tab==='home'?home():S.tab==='money'?moneyView():S.tab==='budget'?budgetView():S.tab==='vault'?vaultView():S.tab==='todo'?todoView():shopView())+'</main>'+nav()+(S.sheet?sheet():'')+(S.toast?'<div class="toast" role="status">'+esc(S.toast)+'</div>':'');
   document.getElementById('app').innerHTML=h;
-  Object.keys(keep).forEach(function(id){var el=document.getElementById(id);if(!el)return;var inSheet=!!el.closest('.sheet');if(inSheet&&!sameSheet)return;el.value=keep[id]});
+  Object.keys(keep).forEach(function(id){var el=document.getElementById(id);if(!el)return;var inSheet=!!el.closest('.sheet');if(inSheet?!sameSheet:(id!==focusId&&id!=='qa'))return;el.value=keep[id]});
   if(focusId){var f=document.getElementById(focusId);if(f&&f.type!=='file'){f.focus();try{if(selS!=null)f.setSelectionRange(selS,selE)}catch(e){}}}
 }
 function topbar(){
@@ -783,7 +783,7 @@ function numOf(v){var n=parseFloat(String(v==null?'':v).replace(/[£,\s]/g,''));
 function sumRows(r){return r2((r||[]).reduce(function(t,x){return t+numOf(x.amt)},0))}
 function amtVal(v){return v===''||v==null?'':String(v)}
 function budRow(kind,gid,r){
-  var base=kind+'-'+r.id;
+  var base=budKey()+'-'+kind+'-'+r.id;
   return '<div class="bud-row"><input class="bud-in" id="bn-'+base+'" data-bud="name" data-k="'+kind+'" data-g="'+esc(gid||'')+'" data-r="'+esc(r.id)+'" value="'+esc(r.name||'')+'" placeholder="'+(kind==='inc'?'Who or what':'What for')+'" maxlength="40" aria-label="Name" enterkeyhint="next" autocomplete="off" autocorrect="off"><label class="bud-amt">£<input id="ba-'+base+'" data-bud="amt" data-k="'+kind+'" data-g="'+esc(gid||'')+'" data-r="'+esc(r.id)+'" value="'+esc(amtVal(r.amt))+'" inputmode="decimal" enterkeyhint="next" autocomplete="off" placeholder="0" aria-label="Amount for '+esc(r.name||'this line')+'"></label><button class="bud-x'+(S.budDelSure===r.id?' sure':'')+'" data-act="budDelRow" data-k="'+kind+'" data-g="'+esc(gid||'')+'" data-id="'+esc(r.id)+'" aria-label="Remove '+esc(r.name||'line')+'">'+(S.budDelSure===r.id?'Remove?':'×')+'</button></div>';
 }
 function budgetView(){
@@ -805,7 +805,7 @@ function budgetView(){
   o+='<section class="card" style="padding:12px 14px"><div class="between"><h2 class="h2">Coming in</h2><b class="amt" data-bt="in" style="color:#0B6A6C">'+money(inc)+'</b></div><div>'+B.income.map(function(r){return budRow('inc','',r)}).join('')+'</div><button class="link-btn" style="margin-top:8px" data-act="budAddRow" data-k="inc">+ Add income</button></section>';
   B.groups.forEach(function(g,gi){
     var t=sumRows(g.rows),on=g.count!==false;
-    o+='<section class="card" style="padding:12px 14px'+(on?'':';background:var(--bg)')+'"><div class="between" style="gap:8px"><input class="bud-title" id="bt-'+esc(g.id)+'" data-bud="title" data-g="'+esc(g.id)+'" value="'+esc(g.name||'')+'" placeholder="List name" maxlength="30" aria-label="List name"><b class="amt" data-bt="g:'+esc(g.id)+'">'+money(t)+'</b></div>';
+    o+='<section class="card" style="padding:12px 14px'+(on?'':';background:var(--bg)')+'"><div class="between" style="gap:8px"><input class="bud-title" id="bt-'+budKey()+'-'+esc(g.id)+'" data-bud="title" data-g="'+esc(g.id)+'" value="'+esc(g.name||'')+'" placeholder="List name" maxlength="30" aria-label="List name"><b class="amt" data-bt="g:'+esc(g.id)+'">'+money(t)+'</b></div>';
     o+='<div>'+g.rows.map(function(r){return budRow('row',g.id,r)}).join('')+'</div>';
     o+='<div class="between" style="margin-top:10px;gap:8px;flex-wrap:wrap"><button class="link-btn" data-act="budAddRow" data-k="row" data-g="'+esc(g.id)+'">+ Add line</button><span class="row" style="gap:6px">';
     o+='<button class="chip" style="min-height:34px;font-size:12.5px" data-act="budCount" data-g="'+esc(g.id)+'" aria-pressed="'+on+'">'+(on?'Counted in total':'Not counted')+'</button>';
@@ -1124,9 +1124,9 @@ document.addEventListener('click',async function(e){
   if(a==='setMe'){S.me=val;LS.set('515-me',val);render();return}
   if(a==='bmonth'){clearTimeout(budTimer);if(S.budgets){var kk=budKey();if(S.budgets[kk]){var bk=S.budgets[kk];write(function(){return db.doc('budget/'+kk).set(bk)})}}S.bmOff=(S.bmOff||0)+Number(val);S.budConfirm=null;render();window.scrollTo(0,0);return}
   if(a==='budStart'){var Bs={income:[{id:rid(),name:S.me||'',amt:''},{id:rid(),name:other(),amt:''}],groups:[{id:rid(),name:'Monthly plan',count:true,rows:['Rent','Bills','Groceries','Savings','Spending'].map(function(n){return {id:rid(),name:n,amt:''}})}]};budSave(Bs,true);render();return}
-  if(a==='budAddRow'){var Ba=budData(),k=el.getAttribute('data-k'),rows=budFind(Ba,k,el.getAttribute('data-g'));if(!rows)return;var nr={id:rid(),name:'',amt:''};rows.push(nr);budSave(Ba,true);render();var ni=document.getElementById('bn-'+k+'-'+nr.id);if(ni)ni.focus();return}
+  if(a==='budAddRow'){var Ba=budData(),k=el.getAttribute('data-k'),rows=budFind(Ba,k,el.getAttribute('data-g'));if(!rows)return;var nr={id:rid(),name:'',amt:''};rows.push(nr);budSave(Ba,true);render();var ni=document.getElementById('bn-'+budKey()+'-'+k+'-'+nr.id);if(ni)ni.focus();return}
   if(a==='budDelRow'){if(S.budDelSure!==id){S.budDelSure=id;render();setTimeout(function(){if(S.budDelSure===id){S.budDelSure=null;render()}},3500);return}S.budDelSure=null;var Bd=budData(),rws=budFind(Bd,el.getAttribute('data-k'),el.getAttribute('data-g'));if(!rws)return;var ix=rws.findIndex(function(x){return x.id===id});if(ix>=0)rws.splice(ix,1);budSave(Bd,true);render();return}
-  if(a==='budAddGroup'){var Bg=budData(),ng={id:rid(),name:'',count:true,rows:[{id:rid(),name:'',amt:''}]};Bg.groups.push(ng);budSave(Bg,true);render();var ti=document.getElementById('bt-'+ng.id);if(ti)ti.focus();return}
+  if(a==='budAddGroup'){var Bg=budData(),ng={id:rid(),name:'',count:true,rows:[{id:rid(),name:'',amt:''}]};Bg.groups.push(ng);budSave(Bg,true);render();var ti=document.getElementById('bt-'+budKey()+'-'+ng.id);if(ti)ti.focus();return}
   if(a==='budCount'){var Bc=budData(),gc=Bc.groups.find(function(x){return x.id===el.getAttribute('data-g')});if(!gc)return;gc.count=gc.count===false;budSave(Bc,true);render();return}
   if(a==='budDelGroup'){var gid=el.getAttribute('data-g');if(S.budConfirm!==gid){S.budConfirm=gid;render();setTimeout(function(){if(S.budConfirm===gid){S.budConfirm=null;render()}},4000);return}var Bx=budData();Bx.groups=Bx.groups.filter(function(x){return x.id!==gid});S.budConfirm=null;budSave(Bx,true);render();return}
   if(a==='pushOn'){await enablePush();return}
