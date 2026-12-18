@@ -475,7 +475,8 @@ async function storeFile(file){
 /* ---------- render ---------- */
 function render(){
   if(drag){render._pending=true;return}
-  var ae0=document.activeElement;if(ae0&&((ae0.getAttribute&&(ae0.getAttribute('data-bud')||ae0.hasAttribute('data-ln')))||ae0.tagName==='SELECT'||(ae0.tagName==='INPUT'&&/^(date|month|time|datetime-local)$/.test(ae0.type)))){render._deferred=true;return}
+  var ae0=document.activeElement;if(S.session&&isField(ae0)&&!render._force){render._deferred=true;return}render._force=false;
+  if((render._draftReady||saveDraft._used)&&!S.sheet)clearDraft();
   document.body.setAttribute('data-theme',S.theme);
   var keep={},act=document.activeElement,focusId=act&&act.id,selS=null,selE=null;
   try{if(act&&act.selectionStart!=null){selS=act.selectionStart;selE=act.selectionEnd}}catch(e){}
@@ -1003,7 +1004,7 @@ function sheet(){
     o+=list.length?'<div style="display:flex;flex-direction:column;gap:4px">'+list.map(function(e){return '<button class="nrow'+(e.at>since?' new':'')+'" data-act="goNotif" data-v="'+e.go+'"><span class="thumb" style="width:40px;height:40px">'+(e.src?'<img src="'+e.src+'" alt="">':(e.icon||IC.bell))+'</span><span class="grow"><span style="font-size:14.5px;font-weight:500;line-height:1.35">'+e.text+'</span><span class="sub">'+ago(e.at)+(e.at>since?' · <b style="color:var(--accent)">New</b>':'')+'</span></span></button>'}).join('')+'</div>':'<p class="muted" style="margin:0">Nothing yet. When '+esc(other())+' adds something, pays a bill or leaves a note, it shows up here.</p>';
   }else if(s.type==='note'){
     o+=head('Fridge note');
-    o+='<form data-form="note" style="display:flex;flex-direction:column;gap:12px"><div class="field"><label for="f-note">Note for '+esc(other())+'</label><textarea id="f-note" maxlength="300" placeholder="Bin day tomorrow!">'+esc(S.note&&S.note.text||'')+'</textarea></div><button class="btn block" type="submit">Pin it</button></form>';
+    o+='<form data-form="note" style="display:flex;flex-direction:column;gap:12px"><div class="field"><label for="f-note">Note for '+esc(other())+'</label><textarea id="f-note" maxlength="1000" placeholder="Bin day tomorrow!">'+esc(S.note&&S.note.text||'')+'</textarea></div><button class="btn block" type="submit">Pin it</button></form>';
     if(S.note&&S.note.text)o+='<button class="btn ghost block" data-act="clearNote">Clear note</button>';
   }
   return '<div class="overlay" data-act="backdrop"><div class="sheet" role="dialog" aria-modal="true" aria-label="Details">'+o+'</div></div>';
@@ -1035,13 +1036,24 @@ async function handlePhotoFile(file,target){
     sh2.uploading=false;render();
   }
 }
+/* ---------- drafts: keep half-typed forms safe if the app is closed or reloads ---------- */
+function sheetKeyOf(sh){return sh?sh.type+':'+(sh.id||'new'):''}
+function saveDraft(){if(!S.sheet||S.sheet.type==='scan')return;saveDraft._used=true;try{var vals={};document.querySelectorAll('.sheet input[id],.sheet textarea[id],.sheet select[id]').forEach(function(el){if(el.type!=='file'&&el.type!=='checkbox')vals[el.id]=el.value});localStorage.setItem('515-draft',JSON.stringify({key:sheetKeyOf(S.sheet),sheet:S.sheet,vals:vals,at:Date.now()}))}catch(e){}}
+function clearDraft(){try{localStorage.removeItem('515-draft')}catch(e){}}
+function readDraft(){try{var d=JSON.parse(localStorage.getItem('515-draft')||'null');if(d&&Date.now()-d.at<3*86400000)return d}catch(e){}return null}
+function applyDraftVals(d){Object.keys(d.vals||{}).forEach(function(id){var el=document.getElementById(id);if(el&&d.vals[id]!=null&&d.vals[id]!=='')el.value=d.vals[id]})}
+var BOOT_AT=Date.now();
+function restoreDraft(){var d=readDraft();render._draftReady=true;if(S.sheet)return;if(!d||!d.sheet||d.at>=BOOT_AT){if(!d||d.at<BOOT_AT)clearDraft();return}
+  var has=Object.keys(d.vals||{}).some(function(k){return String(d.vals[k]||'').trim()})||(d.sheet.lines||[]).some(function(l){return String(l).trim()});
+  if(!has){clearDraft();return}
+  S.sheet=d.sheet;render._force=true;render();applyDraftVals(d);toast('Picked up where you left off')}
 function isField(el){return el&&(el.tagName==='TEXTAREA'||el.tagName==='SELECT'||(el.tagName==='INPUT'&&!/^(checkbox|radio|button|submit|file)$/.test(el.type)))}
 document.addEventListener('focusin',function(e){if(isField(e.target))document.body.classList.add('kb')});
 document.addEventListener('focusout',function(e){setTimeout(function(){if(!isField(document.activeElement))document.body.classList.remove('kb');if(render._deferred&&!isField(document.activeElement)){render._deferred=false;render()}},120)});
 if(window.visualViewport)visualViewport.addEventListener('resize',function(){if(visualViewport.height>window.innerHeight*0.85&&!isField(document.activeElement))document.body.classList.remove('kb')});
 document.addEventListener('keydown',function(e){var t=e.target;if(e.key==='Enter'&&t.getAttribute&&t.getAttribute('data-bud')){e.preventDefault();var all=[].slice.call(document.querySelectorAll('input[data-bud]'));var n=all[all.indexOf(t)+1];if(n)n.focus();else t.blur()}});
 document.addEventListener('focusin',function(e){var t=e.target;if(t.getAttribute&&t.getAttribute('data-bud')==='amt')setTimeout(function(){try{t.select()}catch(x){}},0)});
-document.addEventListener('input',function(e){var t=e.target;if(t.getAttribute&&t.getAttribute('data-bud'))budInput(t,false);if(t.hasAttribute&&t.hasAttribute('data-ln'))lnInput(t)});
+document.addEventListener('input',function(e){var t=e.target;if(t.getAttribute&&t.getAttribute('data-bud'))budInput(t,false);if(t.hasAttribute&&t.hasAttribute('data-ln'))lnInput(t);if(t.closest&&t.closest('.sheet'))saveDraft()});
 function lnInput(t){if(!S.sheet||S.sheet.type!=='list')return;var ix=+t.getAttribute('data-ln'),L=S.sheet.lines;
   if(/[\n\r]/.test(t.value)||(t.value.indexOf(',')>=0&&t.value.length>12&&t.value.split(',').length>2)){var parts=t.value.split(/[\n\r,]+/);L.splice.apply(L,[ix,1].concat(parts));if(String(L[L.length-1]).trim())L.push('');lnRedraw(ix+parts.length);return}
   L[ix]=t.value;var p=parseLine(t.value),em=t.nextElementSibling;if(em)em.textContent=p?(S.sheet.cat||p.cat):'';
@@ -1066,7 +1078,7 @@ document.addEventListener('submit',async function(e){
   if(kind==='quickAdd'){
     var name=v('qa').trim();if(!name)return;
     var ok=await write(function(){return col('items').add({name:name,note:'',category:S.shopFilter!=='All'?S.shopFilter:'Other',store:'',photo:null,addedBy:S.me||'',createdAt:now,done:false})});
-    if(ok){var q=document.getElementById('qa');if(q)q.value=''}
+    if(ok){render._force=true;render();var q=document.getElementById('qa');if(q){q.value='';q.focus()}}
     return;
   }
   if(kind==='bill'){
@@ -1180,7 +1192,7 @@ document.addEventListener('click',async function(e){
   if(a==='regAccept'||a==='regIgnore'){var fp=JSON.parse(JSON.stringify(finPrefs()));fp.accepted=fp.accepted||{};fp.ignored=fp.ignored||{};if(a==='regAccept'){fp.accepted[id]=true;delete fp.ignored[id]}else{fp.ignored[id]=true;delete fp.accepted[id]}S.finPrefs=fp;if(S.sheet&&S.sheet.type==='reg')S.sheet=null;render();await write(function(){return db.doc('finance/prefs').set(fp)});return}
   if(a==='billsFrom'){var fp2=JSON.parse(JSON.stringify(finPrefs()));fp2.billsFrom=val;S.finPrefs=fp2;render();await write(function(){return db.doc('finance/prefs').set(fp2)});return}
   if(a==='showIgnored'){S.showIgnored=!S.showIgnored;render();return}
-  if(a==='editNote'){S.sheet={type:'note'};render();return}
+  if(a==='editNote'){S.sheet={type:'note'};render();var dn=readDraft();if(dn&&dn.key==='note:new')applyDraftVals(dn);return}
   if(a==='rmFile'&&S.sheet){S.sheet.files.splice(Number(val),1);render();return}
   if(a==='tick'){var wasOpen=S.sheet&&S.sheet.id===id;await write(function(){return col('items').doc(id).update({done:true,doneBy:S.me||'',doneAt:Date.now()})});if(wasOpen){S.sheet=null;render()}return}
   if(a==='again'){var wo=S.sheet&&S.sheet.id===id;await write(function(){return col('items').doc(id).update({done:false,doneBy:null,doneAt:null,addedBy:S.me||'',createdAt:Date.now()})});if(wo){S.sheet=null;render()}return}
@@ -1244,6 +1256,7 @@ async function startApp(){
   db.doc('home/note').onSnapshot(function(d){S.note=d.exists?d.data():null;render()});
   checkPush();
   var hsh=location.hash;goHash(hsh);
+  setTimeout(restoreDraft,600);
   if(hsh==='#monzo-approve'||hsh==='#monzo-error'){S.tab='money';S.mview='account';if(hsh==='#monzo-approve')S.monzoApprove=true;else setTimeout(function(){toast('The Monzo connection didn\u2019t finish \u2014 please try again.')},300);try{history.replaceState(null,'',location.pathname)}catch(e){}}
   render();
 }
