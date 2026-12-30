@@ -414,15 +414,35 @@ function monzoPanel(empty){
 }
 
 /* ---------- login & household ---------- */
+async function sendCode(em){S.loginBusy=true;render();LS.set('515-last-email',em);
+  var r=await sb.auth.signInWithOtp({email:em,options:{shouldCreateUser:false,emailRedirectTo:location.origin+location.pathname.replace(/[^\/]*$/,'')}});
+  S.loginBusy=false;
+  if(r.error){var m=r.error.message||'';toast(/signups not allowed|not found|not allowed/i.test(m)?em+' isn’t on the 515 household list — check the spelling.':/rate|seconds|too many/i.test(m)?'Code already sent — wait a minute, then try again.':m);render();return}
+  S.codeFor=em;render();var c=document.getElementById('l-code');if(c)c.focus();
+}
+async function verifyCode(){var c=document.getElementById('l-code'),tk=(c&&c.value||'').replace(/\D/g,'');if(tk.length<6){toast('Type the code from the email');return}
+  if(S.loginBusy)return;S.loginBusy=true;render();
+  var r=await sb.auth.verifyOtp({email:S.codeFor,token:tk,type:'email'});
+  S.loginBusy=false;
+  if(r.error||!r.data||!r.data.session){toast('That code didn’t work or has run out — check it, or tap “Send a new code”.');render();var c2=document.getElementById('l-code');if(c2){c2.value='';c2.focus()}return}
+  S.codeFor=null;S.session=r.data.session;render();startApp();
+}
 function loginView(){
   var o='<main class="wrap" style="min-height:100vh;justify-content:center;padding-bottom:40px"><div class="card" style="display:flex;flex-direction:column;gap:16px;align-items:center;text-align:center;padding:28px 20px"><div class="mag" aria-label="515"><span style="background:#C23A24;transform:rotate(-6deg)">5</span><span style="background:#0B6A6C;transform:rotate(4deg)">1</span><span style="background:#E8A317;color:#2A211B;transform:rotate(-3deg)">5</span></div><h1 class="h1" style="font-size:26px">Welcome home</h1>';
   if(S.notMember){
     o+='<p class="muted" style="margin:0">You’re logged in as <b>'+esc(S.session&&S.session.user.email)+'</b>, but that email isn’t on the 515 household list yet. Ask Manny or Dee to add it.</p><button class="btn ghost" data-act="signOut">Use a different email</button>';
-  }else if(S.loginSent){
-    o+='<p class="muted" style="margin:0">We’ve emailed a login link to <b>'+esc(S.loginSent)+'</b>. Open it in <b>Safari or Chrome</b> (not the home-screen app). Once you’re in, tap <b>You</b> at the top and set a password — then use that password here in the home-screen app.</p><button class="btn ghost" data-act="loginAgain">Back to log in</button>';
+  }else if(S.codeFor){
+    o+='<p class="muted" style="margin:0">We’ve emailed a sign-in code to <b>'+esc(S.codeFor)+'</b>. Type it below — your iPhone may offer it above the keyboard.</p>';
+    o+='<form data-form="loginVerify" style="display:flex;flex-direction:column;gap:10px;width:100%"><div class="field" style="text-align:left"><label for="l-code">Code</label><input id="l-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="10" placeholder="123456" style="font-size:24px;letter-spacing:6px;text-align:center;font-weight:700"></div><button class="btn block" type="submit">'+(S.loginBusy?'Checking…':'Sign in')+'</button></form>';
+    o+='<div class="row" style="gap:8px;justify-content:center;flex-wrap:wrap"><button class="btn ghost" data-act="codeResend">Send a new code</button><button class="btn ghost" data-act="loginAgain">Use a different email</button></div>';
+    o+='<p class="sub" style="margin:0">Got a link but no code? Open the link in Safari instead, or ask Manny.</p>';
+  }else if(S.pwMode){
+    o+='<form data-form="loginPw" style="display:flex;flex-direction:column;gap:10px;width:100%"><div class="field" style="text-align:left"><label for="l-email">Email</label><input id="l-email" type="email" autocomplete="email" required placeholder="you@example.com" value="'+esc(LS.get('515-last-email',''))+'"></div><div class="field" style="text-align:left"><label for="l-pw">Password</label><input id="l-pw" type="password" autocomplete="current-password" placeholder="Your 515 password"></div><button class="btn block" type="submit">'+(S.loginBusy?'Logging in…':'Log in')+'</button></form>';
+    o+='<button class="link-btn" data-act="pwMode" data-v="0">Email me a code instead</button>';
   }else{
-    o+='<form data-form="loginPw" style="display:flex;flex-direction:column;gap:10px;width:100%"><div class="field" style="text-align:left"><label for="l-email">Email</label><input id="l-email" type="email" autocomplete="email" required placeholder="you@example.com"></div><div class="field" style="text-align:left"><label for="l-pw">Password</label><input id="l-pw" type="password" autocomplete="current-password" placeholder="Your 515 password"></div><button class="btn block" type="submit">'+(S.loginBusy?'Logging in…':'Log in')+'</button></form>';
-    o+='<div style="width:100%;border-top:1px solid var(--line);padding-top:14px;display:flex;flex-direction:column;gap:8px"><p class="sub" style="margin:0">First time, or no password yet?</p><button class="btn ghost block" data-act="sendLink">Email me a login link</button><p class="sub" style="margin:0">Open the link in Safari or Chrome, then set a password under <b>You</b>.</p></div>';
+    o+='<p class="muted" style="margin:0">Pop your email in and we’ll email you a sign-in code. No password needed.</p>';
+    o+='<form data-form="loginCode" style="display:flex;flex-direction:column;gap:10px;width:100%"><div class="field" style="text-align:left"><label for="l-email">Email</label><input id="l-email" type="email" autocomplete="email" required placeholder="you@example.com" value="'+esc(LS.get('515-last-email',''))+'"></div><button class="btn block" type="submit">'+(S.loginBusy?'Sending…':'Send me a code')+'</button></form>';
+    o+='<button class="link-btn" data-act="pwMode" data-v="1">Use my password instead</button>';
   }
   return o+'</div></main>'+(S.toast?'<div class="toast" role="status">'+esc(S.toast)+'</div>':'');
 }
@@ -1100,7 +1120,9 @@ document.addEventListener('submit',async function(e){
     return;
   }
   if(kind==='login'){var em=v('l-email').trim().toLowerCase();if(!em)return;S.loginBusy=true;render();var lr=await sb.auth.signInWithOtp({email:em,options:{emailRedirectTo:location.origin+location.pathname.replace(/[^\/]*$/,''),shouldCreateUser:true}});S.loginBusy=false;if(lr.error)toast(lr.error.message);else S.loginSent=em;render();return}
-  if(kind==='loginPw'){var le=v('l-email').trim().toLowerCase(),lp=v('l-pw');if(!le)return;if(!lp){toast('Enter your password, or tap \u201cEmail me a login link\u201d');return}S.loginBusy=true;render();var pr=await sb.auth.signInWithPassword({email:le,password:lp});S.loginBusy=false;if(pr.error){toast(/invalid/i.test(pr.error.message)?'That password doesn\u2019t match '+le+'. Forgotten it? Tap \u201cEmail me a login link\u201d below, then set a new password under You.':/confirm/i.test(pr.error.message)?'Check the email address \u2014 '+le+' isn\u2019t set up yet.':pr.error.message);render();return}S.session=pr.data.session;render();startApp();return}
+  if(kind==='loginCode'){var ce=v('l-email').trim().toLowerCase();if(!ce)return;await sendCode(ce);return}
+  if(kind==='loginVerify'){await verifyCode();return}
+  if(kind==='loginPw'){var le=v('l-email').trim().toLowerCase(),lp=v('l-pw');if(!le)return;if(!lp){toast('Enter your password, or tap \u201cEmail me a login link\u201d');return}S.loginBusy=true;render();LS.set('515-last-email',le);var pr=await sb.auth.signInWithPassword({email:le,password:lp});S.loginBusy=false;if(pr.error){toast(/invalid/i.test(pr.error.message)?'That password doesn\u2019t match '+le+'. Forgotten it? Tap \u201cEmail me a login link\u201d below, then set a new password under You.':/confirm/i.test(pr.error.message)?'Check the email address \u2014 '+le+' isn\u2019t set up yet.':pr.error.message);render();return}S.session=pr.data.session;render();startApp();return}
   if(kind==='setPw'){var p1=v('p-new'),p2=v('p-new2');if(p1.length<8){toast('Use at least 8 characters');return}if(p1!==p2){toast('The two passwords don\u2019t match');return}var ur=await sb.auth.updateUser({password:p1});if(ur.error)toast(ur.error.message);else{toast('Password set \u2014 use it in the home-screen app');var a1=document.getElementById('p-new'),a2=document.getElementById('p-new2');if(a1)a1.value='';if(a2)a2.value=''}return}
   if(kind==='loginCode'){var code=v('l-code').replace(/\D/g,'');if(code.length<6){toast('Enter the code from the email');return}S.loginBusy=true;render();var vr=await sb.auth.verifyOtp({email:S.loginSent,token:code,type:'email'});S.loginBusy=false;if(vr.error){toast(/expired|invalid/i.test(vr.error.message)?'That code didn’t work or has expired — check it, or send a new one.':vr.error.message);render();return}S.session=vr.data.session;S.loginSent='';render();startApp();return}
   if(kind==='addMember'){var an=v('a-name').trim(),ae=v('a-email').trim().toLowerCase();if(!an||!ae)return;var ar=await sb.from('home_members').insert({name:an,email:ae});if(ar.error)toast(ar.error.message);else{toast(an+' added \u2014 they can log in now');await refreshMembers()}render();return}
@@ -1167,8 +1189,10 @@ document.addEventListener('click',async function(e){
   if(a==='goNotif'){S.sheet=null;if(val==='account'){S.tab='money';S.mview='account';S.monthOff=0}else S.tab=val||'home';render();window.scrollTo(0,0);return}
   if(a==='openAccount'){S.sheet={type:'account'};render();refreshMembers().then(render);return}
   if(a==='signOut'){try{await sb.auth.signOut()}catch(e){}location.reload();return}
+  if(a==='pwMode'){S.pwMode=val==='1';render();return}
+  if(a==='codeResend'){if(S.codeFor)await sendCode(S.codeFor);return}
   if(a==='sendLink'){var se=((document.getElementById('l-email')||{}).value||'').trim().toLowerCase();if(!se){toast('Type your email first');return}S.loginBusy=true;render();var sr=await sb.auth.signInWithOtp({email:se,options:{emailRedirectTo:location.origin+location.pathname.replace(/[^\/]*$/,''),shouldCreateUser:true}});S.loginBusy=false;if(sr.error)toast(sr.error.message);else S.loginSent=se;render();return}
-  if(a==='loginAgain'){S.loginSent='';render();return}
+  if(a==='loginAgain'){S.loginSent='';S.codeFor=null;render();return}
   if(a==='removeMember'){if(!S.sheet||S.sheet.confirmId!==id){if(S.sheet)S.sheet.confirmId=id;toast('Tap Remove again to confirm');return}var rm=await sb.from('home_members').delete().eq('email',id);if(rm.error)toast('Couldn\u2019t remove: '+rm.error.message);await refreshMembers();render();return}
   if(a==='copyRedirect'){try{await navigator.clipboard.writeText((S.mstat&&S.mstat.redirectUrl)||FN_URL);toast('Copied')}catch(e){toast('Press and hold the address to copy it')}return}
   if(a==='monzoStart'){S.mbusy=true;render();try{var js=await monzoCall('start');location.href=js.url}catch(e){S.mbusy=false;toast(e.message);render()}return}
