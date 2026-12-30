@@ -123,6 +123,8 @@ body[data-theme=C] .nav .on{color:#C23A24}
 .empty{text-align:center;padding:28px 16px;display:flex;flex-direction:column;gap:12px;align-items:center}
 .note{background:#FFE08A;color:#2A211B;border-radius:var(--r);padding:16px;display:flex;flex-direction:column;gap:6px;cursor:pointer;border:none;text-align:left;width:100%}
 body[data-theme=C] .note{transform:rotate(-1deg)}
+@keyframes pulse515{0%,100%{transform:scale(.85);opacity:.5}50%{transform:scale(1);opacity:1}}
+.waitdot{width:44px;height:44px;border-radius:50%;background:var(--primary);animation:pulse515 1.4s ease-in-out infinite}
 .lines{display:flex;flex-direction:column;background:var(--card);border:2px solid var(--line);border-radius:18px;padding:4px 12px}
 .ln{display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line)}
 .ln:last-child{border-bottom:none}
@@ -344,7 +346,8 @@ function pushSettings(){
   else o+='<p class="sub" style="margin:0">This browser can’t show notifications.</p>';
   return o;
 }
-function goHash(h){var m={'#todo':'todo','#shop':'shop','#money':'money','#bank':'money','#budget':'budget','#vault':'vault','#home':'home'};if(m[h]){S.tab=m[h];S.sheet=null;if(h==='#money')S.monthOff=0;try{history.replaceState(null,'',location.pathname)}catch(e){}render();window.scrollTo(0,0);return true}return false}
+function goHash(h){if(/^#approve-/.test(h||'')){try{history.replaceState(null,'',location.pathname)}catch(e){}S.sheet={type:'approve',id:h.slice(9)};render();checkLoginReqs();return true}
+var m={'#todo':'todo','#shop':'shop','#money':'money','#bank':'money','#budget':'budget','#vault':'vault','#home':'home'};if(m[h]){S.tab=m[h];S.sheet=null;if(h==='#money')S.monthOff=0;try{history.replaceState(null,'',location.pathname)}catch(e){}render();window.scrollTo(0,0);return true}return false}
 
 function rid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,10)}
 function makeDb(){
@@ -414,6 +417,37 @@ function monzoPanel(empty){
 }
 
 /* ---------- login & household ---------- */
+/* ---------- "Let me in": approve from the other phone ---------- */
+var LOGIN_FN=SB_URL+'/functions/v1/home-login';
+async function loginFn(body,withAuth){var tok=SB_KEY;if(withAuth){try{var ss=(await sb.auth.getSession()).data.session;if(ss)tok=ss.access_token}catch(e){}}
+  try{var r=await fetch(LOGIN_FN,{method:'POST',headers:{'Content-Type':'application/json',apikey:SB_KEY,Authorization:'Bearer '+tok},body:JSON.stringify(body)});var j={};try{j=await r.json()}catch(e){}j._status=r.status;return j}catch(e){return {error:'offline',_status:0}}}
+function deviceName(){var u=navigator.userAgent;return /iPad/.test(u)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)?'an iPad':/iPhone/.test(u)?'an iPhone':/Android/.test(u)?'an Android phone':/Mac/.test(u)?'a Mac':'a computer'}
+async function askLetIn(em){if(S.loginBusy)return;S.loginBusy=true;render();LS.set('515-last-email',em);
+  var j=await loginFn({action:'request',email:em,device:deviceName()});S.loginBusy=false;
+  if(j.error){toast(j.error==='not_member'?em+' isn’t on the 515 household list — check the spelling.':j.error==='wait'?'Already asked — give it a few seconds.':j.error==='offline'?'No internet — check your connection.':'Couldn’t send that — try again.');render();return}
+  S.letIn={id:j.id,secret:j.secret,approvers:j.approvers||[],notified:j.notified,email:em,at:Date.now(),status:'pending'};LS.set('515-letin',JSON.stringify(S.letIn));render();pollLetIn();
+}
+var letInTimer=null;
+async function pollLetIn(){clearTimeout(letInTimer);var L=S.letIn;if(!L||S.session||L.status!=='pending')return;
+  if(Date.now()-L.at>10*60*1000){L.status='expired';finishLetIn();return}
+  var j=await loginFn({action:'poll',id:L.id,secret:L.secret});if(S.letIn!==L)return;
+  if(j.status==='approved'&&j.token_hash){var r=await sb.auth.verifyOtp({token_hash:j.token_hash,type:'magiclink'});if(r.error)r=await sb.auth.verifyOtp({token_hash:j.token_hash,type:'email'});
+    if(!r.error&&r.data&&r.data.session){LS.set('515-letin','');S.letIn=null;S.session=r.data.session;render();startApp();setTimeout(function(){toast((j.by||'They')+' let you in')},800);return}
+    L.status='failed';finishLetIn();return}
+  if(j.status==='denied'||j.status==='expired'||j.status==='cancelled'||j.status==='used'||j.error==='not_found'){L.status=j.status||'expired';L.by=j.by;finishLetIn();return}
+  letInTimer=setTimeout(pollLetIn,document.hidden?6000:2000);
+}
+function finishLetIn(){LS.set('515-letin','');render()}
+async function cancelLetIn(){var L=S.letIn;S.letIn=null;LS.set('515-letin','');clearTimeout(letInTimer);render();if(L&&L.status==='pending')loginFn({action:'cancel',id:L.id,secret:L.secret})}
+var reqTimer=null;
+async function checkLoginReqs(){clearTimeout(reqTimer);if(!S.session)return;
+  var j=await loginFn({action:'pending'},true);
+  if(j&&j.requests){S.loginReqs=j.requests;if(j.requests.length&&(!S.sheet||(S.sheet.type==='approve'&&!S.sheet.done)))S.sheet={type:'approve',id:(S.sheet&&S.sheet.type==='approve'&&j.requests.some(function(r){return r.id===S.sheet.id}))?S.sheet.id:j.requests[0].id};else if(!j.requests.length&&S.sheet&&S.sheet.type==='approve'&&!S.sheet.done)S.sheet=null;render()}
+  if(!document.hidden)reqTimer=setTimeout(checkLoginReqs,20000);
+}
+async function decideLogin(id,ok){var j=await loginFn({action:'decide',id:id,approve:ok},true);
+  if(j.ok){S.sheet={type:'approve',id:id,done:ok?'in':'no',name:j.name};S.loginReqs=(S.loginReqs||[]).filter(function(r){return r.id!==id});render();setTimeout(function(){if(S.sheet&&S.sheet.type==='approve'&&S.sheet.done){S.sheet=null;render()}},2500)}
+  else{toast(j.error==='gone'?'That request has run out — they can ask again.':'Couldn’t do that — try again.');S.sheet=null;render()}}
 async function sendCode(em){S.loginBusy=true;render();LS.set('515-last-email',em);
   var r=await sb.auth.signInWithOtp({email:em,options:{shouldCreateUser:false,emailRedirectTo:location.origin+location.pathname.replace(/[^\/]*$/,'')}});
   S.loginBusy=false;
@@ -431,6 +465,15 @@ function loginView(){
   var o='<main class="wrap" style="min-height:100vh;justify-content:center;padding-bottom:40px"><div class="card" style="display:flex;flex-direction:column;gap:16px;align-items:center;text-align:center;padding:28px 20px"><div class="mag" aria-label="515"><span style="background:#C23A24;transform:rotate(-6deg)">5</span><span style="background:#0B6A6C;transform:rotate(4deg)">1</span><span style="background:#E8A317;color:#2A211B;transform:rotate(-3deg)">5</span></div><h1 class="h1" style="font-size:26px">Welcome home</h1>';
   if(S.notMember){
     o+='<p class="muted" style="margin:0">You’re logged in as <b>'+esc(S.session&&S.session.user.email)+'</b>, but that email isn’t on the 515 household list yet. Ask Manny or Dee to add it.</p><button class="btn ghost" data-act="signOut">Use a different email</button>';
+  }else if(S.letIn){var L=S.letIn,who=(L.approvers&&L.approvers.length?L.approvers.join(' or '):'the other person');
+    if(L.status==='pending'){
+      o+='<div class="waitdot" aria-hidden="true"></div><p class="h2" style="margin:0">Waiting for '+esc(who)+'…</p>';
+      o+='<p class="muted" style="margin:0">'+(L.notified?'We’ve sent a notification to '+esc(who)+'’s phone. As soon as they tap <b>Let in</b>, you’re signed in — keep this screen open.':esc(who)+' doesn’t have 515 notifications on. Ask them to open 515 — they’ll see your request straight away.')+'</p>';
+      o+='<button class="btn ghost" data-act="letInCancel">Cancel</button>';
+    }else{
+      o+='<p class="h2" style="margin:0">'+(L.status==='denied'?esc(L.by||who)+' said no':L.status==='failed'?'That didn’t quite work':'That request ran out')+'</p><p class="muted" style="margin:0">'+(L.status==='denied'?'If that was a mistake, ask again.':'No problem — just ask again.')+'</p>';
+      o+='<button class="btn block" data-act="letInAgain">Ask again</button><button class="btn ghost" data-act="letInCancel">Back</button>';
+    }
   }else if(S.codeFor){
     o+='<p class="muted" style="margin:0">We’ve emailed a sign-in code to <b>'+esc(S.codeFor)+'</b>. Type it below — your iPhone may offer it above the keyboard.</p>';
     o+='<form data-form="loginVerify" style="display:flex;flex-direction:column;gap:10px;width:100%"><div class="field" style="text-align:left"><label for="l-code">Code</label><input id="l-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="10" placeholder="123456" style="font-size:24px;letter-spacing:6px;text-align:center;font-weight:700"></div><button class="btn block" type="submit">'+(S.loginBusy?'Checking…':'Sign in')+'</button></form>';
@@ -438,11 +481,15 @@ function loginView(){
     o+='<p class="sub" style="margin:0">Got a link but no code? Open the link in Safari instead, or ask Manny.</p>';
   }else if(S.pwMode){
     o+='<form data-form="loginPw" style="display:flex;flex-direction:column;gap:10px;width:100%"><div class="field" style="text-align:left"><label for="l-email">Email</label><input id="l-email" type="email" autocomplete="email" required placeholder="you@example.com" value="'+esc(LS.get('515-last-email',''))+'"></div><div class="field" style="text-align:left"><label for="l-pw">Password</label><input id="l-pw" type="password" autocomplete="current-password" placeholder="Your 515 password"></div><button class="btn block" type="submit">'+(S.loginBusy?'Logging in…':'Log in')+'</button></form>';
-    o+='<button class="link-btn" data-act="pwMode" data-v="0">Email me a code instead</button>';
-  }else{
-    o+='<p class="muted" style="margin:0">Pop your email in and we’ll email you a sign-in code. No password needed.</p>';
+    o+='<button class="link-btn" data-act="pwMode" data-v="0">Back</button>';
+  }else if(S.codeMode){
+    o+='<p class="muted" style="margin:0">We’ll email you a sign-in code.</p>';
     o+='<form data-form="loginCode" style="display:flex;flex-direction:column;gap:10px;width:100%"><div class="field" style="text-align:left"><label for="l-email">Email</label><input id="l-email" type="email" autocomplete="email" required placeholder="you@example.com" value="'+esc(LS.get('515-last-email',''))+'"></div><button class="btn block" type="submit">'+(S.loginBusy?'Sending…':'Send me a code')+'</button></form>';
-    o+='<button class="link-btn" data-act="pwMode" data-v="1">Use my password instead</button>';
+    o+='<button class="link-btn" data-act="pwMode" data-v="0">Back</button>';
+  }else{
+    o+='<p class="muted" style="margin:0">Type your email and tap <b>Let me in</b>. The other person gets a notification and lets you in with one tap — no password or code.</p>';
+    o+='<form data-form="letIn" style="display:flex;flex-direction:column;gap:10px;width:100%"><div class="field" style="text-align:left"><label for="l-email">Email</label><input id="l-email" type="email" autocomplete="email" required placeholder="you@example.com" value="'+esc(LS.get('515-last-email',''))+'"></div><button class="btn block" type="submit">'+(S.loginBusy?'Asking…':'Let me in')+'</button></form>';
+    o+='<div class="row" style="gap:14px;justify-content:center;flex-wrap:wrap"><button class="link-btn" data-act="pwMode" data-v="1">Use my password</button><button class="link-btn" data-act="codeMode">Email me a code</button></div>';
   }
   return o+'</div></main>'+(S.toast?'<div class="toast" role="status">'+esc(S.toast)+'</div>':'');
 }
@@ -967,14 +1014,25 @@ function listCount(){var n=(S.sheet.lines||[]).filter(function(l){return String(
 function lnRow(l,ix,last){var p=parseLine(l),c=S.sheet.cat||(p?p.cat:'');return '<div class="ln"><span class="dot" aria-hidden="true"></span><input id="ln-'+ix+'" data-ln="'+ix+'" value="'+esc(l)+'" placeholder="'+(last?'Next item…':'')+'" enterkeyhint="next" autocomplete="off" autocapitalize="sentences" maxlength="80" aria-label="Item '+(ix+1)+'"><em>'+(p?esc(c):'')+'</em></div>'}
 function sheet(){
   var s=S.sheet,o='';
+  var wrapS=function(x){return '<div class="overlay" data-act="backdrop"><div class="sheet" role="dialog" aria-modal="true" aria-label="Details">'+x+'</div></div>'};
   var head=function(t){return '<div class="between"><h2 class="h2" style="font-size:20px">'+t+'</h2><button class="icon-btn plain" data-act="close" aria-label="Close">'+IC.x+'</button></div>'};
+  if(s.type==='approve'){
+    if(s.done){o+='<div style="text-align:center;padding:16px 0;display:flex;flex-direction:column;gap:8px;align-items:center"><p class="h2" style="margin:0">'+(s.done==='in'?esc(s.name||'They')+' is in':'Request turned down')+'</p><p class="muted" style="margin:0">'+(s.done==='in'?'Their phone signs in by itself in a moment.':'Nobody was let in.')+'</p></div>';return wrapS(o)}
+    var rq=(S.loginReqs||[]).find(function(r){return r.id===s.id});
+    if(!rq){o+=head('Sign-in request')+'<p class="muted" style="margin:0">Checking…</p>';return wrapS(o)}
+    var mins=Math.max(0,Math.round((Date.now()-new Date(rq.created_at).getTime())/60000));
+    o+=head(esc(rq.name)+' wants to sign in');
+    o+='<p class="muted" style="margin:-4px 0 0">On '+esc(rq.device||'a phone')+' · asked '+(mins<1?'just now':mins+' min ago')+'. Only let them in if '+esc(rq.name)+' is asking right now.</p>';
+    o+='<button class="btn block" data-act="approveLogin" data-id="'+esc(rq.id)+'">Let '+esc(rq.name)+' in</button><button class="btn ghost block" data-act="denyLogin" data-id="'+esc(rq.id)+'">That’s not '+esc(rq.name)+'</button>';
+    return wrapS(o);
+  }
   if(s.type==='list'){
     o+=head('Write a list');
     o+='<p class="sub" style="margin:-6px 0 0">One item per line. Press return for the next one — or paste a list from Notes.</p>';
     o+='<div class="lines" id="lines">'+s.lines.map(function(l,ix){return lnRow(l,ix,ix===s.lines.length-1)}).join('')+'</div>';
     o+='<p class="label" style="margin:2px 0 0">Aisle</p><div class="chips" role="group" aria-label="Aisle for these items" style="flex-wrap:wrap">'+['Auto'].concat(CATS).map(function(c){return '<button class="chip" data-act="listCat" data-v="'+c+'" aria-pressed="'+((s.cat||'Auto')===c)+'">'+(c==='Auto'?'Sort for me':c)+'</button>'}).join('')+'</div>';
     o+='<button class="btn block" data-act="listAdd" id="listgo">'+listCount()+'</button>';
-    return o;
+    return wrapS(o);
   }
   if(s.type==='bill'){
     var b=s.id?S.bills.find(function(x){return x.id===s.id}):null;
@@ -1120,6 +1178,7 @@ document.addEventListener('submit',async function(e){
     return;
   }
   if(kind==='login'){var em=v('l-email').trim().toLowerCase();if(!em)return;S.loginBusy=true;render();var lr=await sb.auth.signInWithOtp({email:em,options:{emailRedirectTo:location.origin+location.pathname.replace(/[^\/]*$/,''),shouldCreateUser:true}});S.loginBusy=false;if(lr.error)toast(lr.error.message);else S.loginSent=em;render();return}
+  if(kind==='letIn'){var lem=v('l-email').trim().toLowerCase();if(!lem)return;await askLetIn(lem);return}
   if(kind==='loginCode'){var ce=v('l-email').trim().toLowerCase();if(!ce)return;await sendCode(ce);return}
   if(kind==='loginVerify'){await verifyCode();return}
   if(kind==='loginPw'){var le=v('l-email').trim().toLowerCase(),lp=v('l-pw');if(!le)return;if(!lp){toast('Enter your password, or tap \u201cEmail me a login link\u201d');return}S.loginBusy=true;render();LS.set('515-last-email',le);var pr=await sb.auth.signInWithPassword({email:le,password:lp});S.loginBusy=false;if(pr.error){toast(/invalid/i.test(pr.error.message)?'That password doesn\u2019t match '+le+'. Forgotten it? Tap \u201cEmail me a login link\u201d below, then set a new password under You.':/confirm/i.test(pr.error.message)?'Check the email address \u2014 '+le+' isn\u2019t set up yet.':pr.error.message);render();return}S.session=pr.data.session;render();startApp();return}
@@ -1189,10 +1248,15 @@ document.addEventListener('click',async function(e){
   if(a==='goNotif'){S.sheet=null;if(val==='account'){S.tab='money';S.mview='account';S.monthOff=0}else S.tab=val||'home';render();window.scrollTo(0,0);return}
   if(a==='openAccount'){S.sheet={type:'account'};render();refreshMembers().then(render);return}
   if(a==='signOut'){try{await sb.auth.signOut()}catch(e){}location.reload();return}
-  if(a==='pwMode'){S.pwMode=val==='1';render();return}
+  if(a==='pwMode'){S.pwMode=val==='1';S.codeMode=false;render();return}
+  if(a==='codeMode'){S.codeMode=true;S.pwMode=false;render();return}
+  if(a==='letInCancel'){await cancelLetIn();return}
+  if(a==='letInAgain'){var le2=S.letIn&&S.letIn.email;S.letIn=null;if(le2)await askLetIn(le2);else render();return}
+  if(a==='approveLogin'){await decideLogin(id,true);return}
+  if(a==='denyLogin'){await decideLogin(id,false);return}
   if(a==='codeResend'){if(S.codeFor)await sendCode(S.codeFor);return}
   if(a==='sendLink'){var se=((document.getElementById('l-email')||{}).value||'').trim().toLowerCase();if(!se){toast('Type your email first');return}S.loginBusy=true;render();var sr=await sb.auth.signInWithOtp({email:se,options:{emailRedirectTo:location.origin+location.pathname.replace(/[^\/]*$/,''),shouldCreateUser:true}});S.loginBusy=false;if(sr.error)toast(sr.error.message);else S.loginSent=se;render();return}
-  if(a==='loginAgain'){S.loginSent='';S.codeFor=null;render();return}
+  if(a==='loginAgain'){S.loginSent='';S.codeFor=null;S.codeMode=false;render();return}
   if(a==='removeMember'){if(!S.sheet||S.sheet.confirmId!==id){if(S.sheet)S.sheet.confirmId=id;toast('Tap Remove again to confirm');return}var rm=await sb.from('home_members').delete().eq('email',id);if(rm.error)toast('Couldn\u2019t remove: '+rm.error.message);await refreshMembers();render();return}
   if(a==='copyRedirect'){try{await navigator.clipboard.writeText((S.mstat&&S.mstat.redirectUrl)||FN_URL);toast('Copied')}catch(e){toast('Press and hold the address to copy it')}return}
   if(a==='monzoStart'){S.mbusy=true;render();try{var js=await monzoCall('start');location.href=js.url}catch(e){S.mbusy=false;toast(e.message);render()}return}
@@ -1281,6 +1345,8 @@ async function startApp(){
   checkPush();
   var hsh=location.hash;goHash(hsh);
   setTimeout(restoreDraft,600);
+  setTimeout(checkLoginReqs,1200);
+  if(!window.__reqVis){window.__reqVis=1;document.addEventListener('visibilitychange',function(){if(!document.hidden&&S.session)checkLoginReqs()})}
   if(hsh==='#monzo-approve'||hsh==='#monzo-error'){S.tab='money';S.mview='account';if(hsh==='#monzo-approve')S.monzoApprove=true;else setTimeout(function(){toast('The Monzo connection didn\u2019t finish \u2014 please try again.')},300);try{history.replaceState(null,'',location.pathname)}catch(e){}}
   render();
 }
@@ -1289,9 +1355,10 @@ async function startApp(){
   if(!window.supabase){S.authReady=true;S.session={user:{email:''}};S.noDb=true;render();return}
   if('serviceWorker' in navigator){getReg();navigator.serviceWorker.addEventListener('message',function(ev){if(ev.data&&ev.data.type==='go'){try{goHash(new URL(ev.data.url).hash)}catch(e){}}})}
   window.addEventListener('hashchange',function(){goHash(location.hash)});
+  try{var li=JSON.parse(LS.get('515-letin','')||'null');if(li&&li.id&&Date.now()-li.at<10*60*1000)S.letIn=li}catch(e){}
   sb=window.supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
   sb.auth.onAuthStateChange(function(ev,session){S.session=session;S.authReady=true;if(session)setTimeout(startApp,0);else{started=false;render()}});
-  var r=await sb.auth.getSession();S.session=r.data.session;S.authReady=true;if(S.session)startApp();else render();
+  var r=await sb.auth.getSession();S.session=r.data.session;S.authReady=true;if(S.session){LS.set('515-letin','');S.letIn=null;startApp()}else{render();if(S.letIn)pollLetIn()}
 })();
 })();
 </script>
